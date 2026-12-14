@@ -261,19 +261,32 @@ async function verifyX402PaymentHeader(
       return { valid: false, reason: data.invalidReason || 'Invalid x402 payment signature' };
     }
 
-    // Best-effort async settle (non-blocking if facilitator settles synchronously or asynchronously)
-    fetch(`${cfg.x402FacilitatorUrl}/settle`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        x402Version: 2,
-        paymentPayload: parsedPayload,
-        paymentRequirements: requirement,
-      }),
-      signal: AbortSignal.timeout(4000),
-    }).catch(() => {});
+    // Settle on-chain via facilitator and capture transaction hash
+    let settledTxHash = data.txHash;
+    try {
+      const settleRes = await fetch(`${cfg.x402FacilitatorUrl}/settle`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          x402Version: 2,
+          paymentPayload: parsedPayload,
+          paymentRequirements: requirement,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (settleRes.ok) {
+        const settleData = (await settleRes.json()) as {
+          success?: boolean;
+          transaction?: string;
+          txHash?: string;
+        };
+        settledTxHash = settleData.transaction || settleData.txHash || settledTxHash;
+      }
+    } catch {
+      // Non-fatal if settlement completes asynchronously
+    }
 
-    return { valid: true, txHash: data.txHash };
+    return { valid: true, txHash: settledTxHash };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Facilitator unreachable';
     return { valid: false, reason: msg };

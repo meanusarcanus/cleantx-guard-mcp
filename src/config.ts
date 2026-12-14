@@ -68,7 +68,7 @@ export function loadConfig(): AppConfig {
     isApify,
     x402Enabled: process.env.X402_ENABLED !== 'false',
     x402PayToAddress: payTo,
-    x402FacilitatorUrl: process.env.X402_FACILITATOR_URL || 'https://x402.org/facilitator',
+    x402FacilitatorUrl: process.env.X402_FACILITATOR_URL || 'https://facilitator.payai.network',
     x402Network: network,
     freeDailyLimit: Math.max(1, Number(process.env.FREE_DAILY_LIMIT || 3)),
     rpcUrls: {
