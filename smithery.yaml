@@ -1,0 +1,7 @@
+# Smithery configuration for CleanTx Guard MCP (Streamable HTTP)
+startCommand:
+  type: "http"
+  url: "https://cleantx-guard-mcp-production.up.railway.app/mcp"
+  configSchema:
+    type: "object"
+    properties: {}
