@@ -1,0 +1,284 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { serve } from '@hono/node-server';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import { loadConfig, SUPPORTED_CHAIN_IDS } from './config.js';
+import { checkAndIncrementFreeQuota } from './lib/cache.js';
+import { buildMcpManifest, buildX402Manifest } from './lib/manifests.js';
+import {
+  dualBillingMiddleware,
+  mcpDualBillingMiddleware,
+} from './middleware/dualBilling.js';
+import {
+  preflightTxGuard,
+  PreflightTxGuardInputSchema,
+} from './tools/bundledPreflight.js';
+import {
+  decodeAndSimulateTx,
+  DecodeAndSimulateInputSchema,
+} from './tools/decodeAndSimulate.js';
+import {
+  checkApprovalAndDrainerRisk,
+  DrainerRiskAuditInputSchema,
+} from './tools/drainerRiskAudit.js';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const PROJECT_ROOT = resolve(__dirname, '..');
+
+function readRootFileSafe(filename: string): string | null {
+  try {
+    return readFileSync(resolve(PROJECT_ROOT, filename), 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+export function createMcpServer(): McpServer {
+  const server = new McpServer({
+    name: 'cleantx-guard-mcp',
+    version: '1.0.0',
+  });
+
+  server.registerTool(
+    'decode_and_simulate_tx',
+    {
+      title: 'Decode EVM Calldata & Simulate Token Balance Change',
+      description:
+        'Decode EVM calldata before signing or by transaction hash (Sourcify + 4byte ABI resolution) and simulate token balance change via eth_call into a compressed <150-token JSON payload.',
+      inputSchema: DecodeAndSimulateInputSchema.shape,
+    },
+    async (args) => {
+      const result = await decodeAndSimulateTx(args);
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result) }],
+      };
+    },
+  );
+
+  server.registerTool(
+    'check_approval_and_drainer_risk',
+    {
+      title: 'Detect Wallet Drainer & Malicious Permit2 Approval',
+      description:
+        'Pre-flight transaction security check to detect wallet drainer and malicious Permit2 approval, unlimited ERC-20 approve, NFT setApprovalForAll traps, fresh contracts (<7d), unverified bytecode, and upgradeable proxies. Returns risk_score (0-100) and is_safe_to_sign.',
+      inputSchema: DrainerRiskAuditInputSchema.shape,
+    },
+    async (args) => {
+      const result = await checkApprovalAndDrainerRisk(args);
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result) }],
+      };
+    },
+  );
+
+  server.registerTool(
+    'preflight_tx_guard',
+    {
+      title: 'Pre-Flight Transaction Security Check (Bundled Decode + Simulate + Risk Audit)',
+      description:
+        'One-shot pre-flight transaction security check: decode EVM calldata before signing, simulate token balance change, and detect wallet drainer and malicious Permit2 approvals in a single <150-token JSON call.',
+      inputSchema: PreflightTxGuardInputSchema.shape,
+    },
+    async (args) => {
+      const result = await preflightTxGuard(args);
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result) }],
+      };
+    },
+  );
+
+  return server;
+}
+
+export function createApp(): Hono {
+  const app = new Hono();
+
+  app.use(
+    '*',
+    cors({
+      origin: '*',
+      allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+      allowHeaders: [
+        'Content-Type',
+        'Authorization',
+        'PAYMENT-SIGNATURE',
+        'X-PAYMENT',
+        'X-PAYMENT-SIGNATURE',
+        'X-Wallet-Address',
+        'Mcp-Session-Id',
+      ],
+      exposeHeaders: [
+        'PAYMENT-REQUIRED',
+        'PAYMENT-RESPONSE',
+        'X-Payment-Required',
+        'X-RateLimit-Remaining',
+        'Mcp-Session-Id',
+      ],
+    }),
+  );
+
+  // Free health endpoint (required for Apify Standby, Fly.io, Railway, and agent probes)
+  app.get('/health', (c) => {
+    const cfg = loadConfig();
+    return c.json({
+      status: 'ok',
+      service: 'cleantx-guard-mcp',
+      version: '1.0.0',
+      billing_mode: cfg.isApify ? 'apify-ppe' : cfg.x402Enabled ? 'x402-base-usdc' : 'open',
+      supported_chains: SUPPORTED_CHAIN_IDS,
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  // Machine-readable discovery manifests
+  app.get('/.well-known/mcp.json', (c) => c.json(buildMcpManifest()));
+  app.get('/.well-known/x402.json', (c) => c.json(buildX402Manifest()));
+
+  app.get('/openapi.json', (c) => {
+    const raw = readRootFileSafe('openapi.json');
+    if (!raw) return c.json({ error: 'openapi.json not found' }, 404);
+    return c.body(raw, 200, { 'Content-Type': 'application/json; charset=utf-8' });
+  });
+
+  app.get('/SKILL.md', (c) => {
+    const raw = readRootFileSafe('SKILL.md');
+    if (!raw) return c.text('SKILL.md not found', 404);
+    return c.text(raw, 200, { 'Content-Type': 'text/markdown; charset=utf-8' });
+  });
+
+  // Free rate-limited /demo endpoint (3 calls/IP or wallet/day)
+  app.post('/demo', async (c) => {
+    const cfg = loadConfig();
+    const identity =
+      c.req.header('x-wallet-address')?.toLowerCase() ||
+      c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
+      c.req.header('cf-connecting-ip') ||
+      'local-client';
+
+    const quota = checkAndIncrementFreeQuota(identity, cfg.freeDailyLimit);
+    c.header('X-RateLimit-Remaining', String(quota.remaining));
+
+    if (!quota.allowed) {
+      return c.json(
+        {
+          error: 'Daily free demo quota exceeded',
+          limit: cfg.freeDailyLimit,
+          upgrade: 'Use /api/v1/preflight with x402 Base USDC ($0.012/call) or Apify Standby MCP.',
+        },
+        429,
+      );
+    }
+
+    try {
+      const body = await c.req.json();
+      const result = await preflightTxGuard(body);
+      return c.json(result);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Invalid request payload';
+      return c.json({ error: msg }, 400);
+    }
+  });
+
+  // Paid REST API v1 endpoints (Dual-rail: x402 Base USDC or Apify PPE)
+  app.post('/api/v1/decode', dualBillingMiddleware('decode'), async (c) => {
+    try {
+      const body = await c.req.json();
+      const result = await decodeAndSimulateTx(body);
+      return c.json(result);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Invalid decode request';
+      return c.json({ error: msg }, 400);
+    }
+  });
+
+  app.post('/api/v1/risk-audit', dualBillingMiddleware('riskAudit'), async (c) => {
+    try {
+      const body = await c.req.json();
+      const result = await checkApprovalAndDrainerRisk(body);
+      return c.json(result);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Invalid risk audit request';
+      return c.json({ error: msg }, 400);
+    }
+  });
+
+  app.post('/api/v1/preflight', dualBillingMiddleware('preflight'), async (c) => {
+    try {
+      const body = await c.req.json();
+      const result = await preflightTxGuard(body);
+      return c.json(result);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Invalid preflight request';
+      return c.json({ error: msg }, 400);
+    }
+  });
+
+  // Streamable HTTP MCP Endpoint (/mcp) - stateless per-request transport for horizontal scaling
+  app.all('/mcp', mcpDualBillingMiddleware(), async (c) => {
+    const mcpServer = createMcpServer();
+    const transport = new WebStandardStreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+      enableJsonResponse: true,
+    });
+    await mcpServer.connect(transport);
+    const response = await transport.handleRequest(c.req.raw);
+    return response;
+  });
+
+  // Root landing summary for humans & discovery crawlers
+  app.get('/', (c) =>
+    c.json({
+      service: 'CleanTx Guard MCP',
+      docs: '/SKILL.md',
+      mcp: '/mcp',
+      openapi: '/openapi.json',
+      discovery: ['/.well-known/mcp.json', '/.well-known/x402.json'],
+      free_demo: 'POST /demo',
+      health: 'GET /health',
+    }),
+  );
+
+  return app;
+}
+
+export const app = createApp();
+
+// Cloudflare Workers / Bun / Deno default export
+export default app;
+
+// Node.js / Apify Standby entrypoint
+const isMain =
+  process.argv[1] &&
+  (process.argv[1].endsWith('server.ts') || process.argv[1].endsWith('server.js'));
+
+if (isMain) {
+  (async () => {
+    const cfg = loadConfig();
+    if (cfg.isApify) {
+      const { Actor } = await import('apify');
+      await Actor.init();
+    }
+
+    serve(
+      {
+        fetch: app.fetch,
+        port: cfg.port,
+        hostname: cfg.host,
+      },
+      (info) => {
+        console.log(
+          `[CleanTx Guard MCP] Listening on http://${info.address}:${info.port} (mode=${
+            cfg.isApify ? 'apify-ppe' : 'x402-base-usdc'
+          })`,
+        );
+      },
+    );
+  })().catch((err) => {
+    console.error('[CleanTx Guard MCP] Fatal startup error:', err);
+    process.exit(1);
+  });
+}

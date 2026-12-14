@@ -1,0 +1,51 @@
+{
+  "name": "cleantx-guard-mcp",
+  "version": "1.0.0",
+  "description": "CleanTx Guard MCP: Unified EVM calldata decoder, balance-diff simulator, and wallet drainer pre-flight security MCP server with dual x402 (Base USDC) and Apify Pay-Per-Event billing.",
+  "type": "module",
+  "main": "dist/server.js",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=.env src/server.ts",
+    "build": "tsc",
+    "start": "node --env-file-if-exists=.env dist/server.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "x402",
+    "apify",
+    "web3",
+    "evm",
+    "security",
+    "calldata-decoder",
+    "wallet-drainer",
+    "permit2",
+    "base",
+    "viem"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.14.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@x402/core": "^2.34.0",
+    "@x402/evm": "^2.34.0",
+    "@x402/hono": "^2.34.0",
+    "apify": "^4.0.0",
+    "hono": "^4.13.7",
+    "lru-cache": "^11.1.0",
+    "viem": "^2.58.13",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.4"
+  }
+}

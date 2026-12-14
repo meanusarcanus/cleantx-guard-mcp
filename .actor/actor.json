@@ -1,0 +1,18 @@
+{
+  "actorSpecification": 1,
+  "name": "cleantx-guard-mcp",
+  "title": "CleanTx Guard MCP — EVM Calldata Decoder & Drainer Risk Pre-Flight",
+  "description": "Dual-monetized Web3 MCP server for pre-flight transaction security checks, EVM calldata decoding, token balance-diff simulation, and Permit2/drainer risk audits across Base, Ethereum, Arbitrum, Optimism, and Polygon.",
+  "version": "1.0",
+  "buildTag": "latest",
+  "usesStandbyMode": true,
+  "webServerMcpPath": "/mcp",
+  "webServerSchema": "../openapi.json",
+  "dockerfile": "../Dockerfile",
+  "meta": {
+    "templateId": "mcp-server-standby-ts"
+  },
+  "environmentVariables": {
+    "PORT": "3000"
+  }
+}

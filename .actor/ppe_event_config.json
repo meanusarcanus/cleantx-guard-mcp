@@ -1,0 +1,22 @@
+{
+  "events": [
+    {
+      "eventName": "tx_decode_call",
+      "eventTitle": "Decode & Simulate EVM Transaction",
+      "eventDescription": "Decodes raw calldata or tx hash (Sourcify/4byte) and simulates net ERC-20/native balance diffs.",
+      "eventPriceUsd": 0.005
+    },
+    {
+      "eventName": "tx_risk_audit_call",
+      "eventTitle": "Approval & Wallet Drainer Risk Audit",
+      "eventDescription": "Multi-factor security audit checking Permit2 traps, unlimited ERC-20 approvals, NFT setApprovalForAll, contract age, proxy upgradeability, and bytecode verification.",
+      "eventPriceUsd": 0.01
+    },
+    {
+      "eventName": "tx_guard_call",
+      "eventTitle": "Bundled Pre-Flight Tx Guard (Decode + Simulate + Risk Audit)",
+      "eventDescription": "One-shot pre-flight transaction security check returning a compressed <150-token JSON decision payload.",
+      "eventPriceUsd": 0.012
+    }
+  ]
+}

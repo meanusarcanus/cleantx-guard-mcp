@@ -1,0 +1,165 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "CleanTx Guard MCP API",
+    "version": "1.0.0",
+    "description": "Pre-flight EVM transaction security check, calldata decoder, balance-diff simulator, and wallet drainer / Permit2 risk auditor. Supports x402 (Base USDC) and Apify Standby Pay-Per-Event billing."
+  },
+  "servers": [
+    {
+      "url": "https://cleantx-guard.example.com",
+      "description": "Production Standalone x402 Server"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "getHealth",
+        "summary": "Health check and active billing mode",
+        "responses": {
+          "200": {
+            "description": "Service is healthy"
+          }
+        }
+      }
+    },
+    "/demo": {
+      "post": {
+        "operationId": "demoPreflight",
+        "summary": "Free rate-limited pre-flight transaction guard (3 calls/day per IP or wallet)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/PreflightRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Compressed <150-token pre-flight security decision",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PreflightResponse" }
+              }
+            }
+          },
+          "429": { "description": "Daily free quota exceeded" }
+        }
+      }
+    },
+    "/api/v1/decode": {
+      "post": {
+        "operationId": "decodeAndSimulateTx",
+        "summary": "Decode EVM calldata or tx hash and simulate token balance change ($0.005)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/DecodeRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Decoded action and simulated net balance diffs" },
+          "402": { "description": "Payment Required (x402 Base USDC)" }
+        }
+      }
+    },
+    "/api/v1/risk-audit": {
+      "post": {
+        "operationId": "checkApprovalAndDrainerRisk",
+        "summary": "Detect wallet drainer and malicious Permit2 / ERC-20 / NFT approvals ($0.01)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/PreflightRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Compressed risk score (0-100) and security flags" },
+          "402": { "description": "Payment Required (x402 Base USDC)" }
+        }
+      }
+    },
+    "/api/v1/preflight": {
+      "post": {
+        "operationId": "preflightTxGuard",
+        "summary": "Bundled one-shot pre-flight transaction security check ($0.012)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/PreflightRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Combined decode, simulation, and drainer risk audit",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PreflightResponse" }
+              }
+            }
+          },
+          "402": { "description": "Payment Required (x402 Base USDC)" }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "DecodeRequest": {
+        "type": "object",
+        "properties": {
+          "chain_id": { "type": "integer", "enum": [8453, 1, 42161, 10, 137], "default": 8453 },
+          "to_address": { "type": "string", "pattern": "^0x[a-fA-F0-9]{40}$" },
+          "calldata": { "type": "string", "pattern": "^0x[a-fA-F0-9]*$" },
+          "tx_hash": { "type": "string", "pattern": "^0x[a-fA-F0-9]{64}$" },
+          "from_address": { "type": "string", "pattern": "^0x[a-fA-F0-9]{40}$" },
+          "value_wei": { "type": "string", "default": "0" }
+        }
+      },
+      "PreflightRequest": {
+        "type": "object",
+        "required": ["to_address"],
+        "properties": {
+          "chain_id": { "type": "integer", "enum": [8453, 1, 42161, 10, 137], "default": 8453 },
+          "to_address": { "type": "string", "pattern": "^0x[a-fA-F0-9]{40}$" },
+          "calldata": { "type": "string", "pattern": "^0x[a-fA-F0-9]*$", "default": "0x" },
+          "from_address": { "type": "string", "pattern": "^0x[a-fA-F0-9]{40}$" },
+          "value_wei": { "type": "string", "default": "0" }
+        }
+      },
+      "PreflightResponse": {
+        "type": "object",
+        "properties": {
+          "chain_id": { "type": "integer" },
+          "is_safe_to_sign": { "type": "boolean" },
+          "risk_score": { "type": "integer", "minimum": 0, "maximum": 100 },
+          "risk_level": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"] },
+          "action": { "type": "string" },
+          "protocol": { "type": "string" },
+          "sim_ok": { "type": "boolean" },
+          "balance_diffs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "asset": { "type": "string" },
+                "delta": { "type": "string" }
+              }
+            }
+          },
+          "is_unlimited_approval": { "type": "boolean" },
+          "is_fresh_contract": { "type": "boolean" },
+          "flags": { "type": "array", "items": { "type": "string" } },
+          "latency_ms": { "type": "integer" }
+        }
+      }
+    }
+  }
+}
