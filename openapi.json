@@ -7,7 +7,7 @@
   },
   "servers": [
     {
-      "url": "https://cleantx-guard.example.com",
+      "url": "https://cleantx-guard-mcp-production.up.railway.app",
       "description": "Production Standalone x402 Server"
     }
   ],
