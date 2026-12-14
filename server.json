@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.meanusarcanus/cleantx-guard-mcp",
+  "title": "CleanTx Guard MCP",
+  "description": "Unified EVM calldata decoder, token balance-diff simulator, and wallet drainer / Permit2 pre-flight security MCP server across Base, Ethereum, Arbitrum, Optimism, and Polygon.",
+  "version": "1.1.0",
+  "repository": {
+    "url": "https://github.com/meanusarcanus/cleantx-guard-mcp",
+    "source": "github"
+  },
+  "websiteUrl": "https://cleantx-guard-mcp-production.up.railway.app",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://cleantx-guard-mcp-production.up.railway.app/mcp"
+    }
+  ]
+}

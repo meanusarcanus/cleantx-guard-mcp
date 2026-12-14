@@ -31,15 +31,143 @@ export interface X402PaymentRequiredPayload {
   }>;
   extensions: {
     bazaar: {
-      discoverable: boolean;
-      category: string;
-      tags: string[];
+      info: {
+        input: {
+          type: 'http';
+          method: 'POST';
+          bodyType: 'json';
+          body: Record<string, unknown>;
+        };
+        output: {
+          type: 'json';
+          example: Record<string, unknown>;
+        };
+      };
+      schema: Record<string, unknown>;
     };
   };
   free_trial: {
     endpoint: string;
     daily_limit: number;
   };
+}
+
+function buildBazaarExtension(pricing: RoutePricing) {
+  const exampleInput = {
+    chain_id: 8453,
+    to_address: '0xcF77a3Ba9A5CA399B7c97c74d54e5b1Beb874E43',
+    calldata: '0x',
+    value_wei: '0',
+  };
+
+  const exampleOutput =
+    pricing.apifyEventName === 'tx_decode_call'
+      ? {
+          chain_id: 8453,
+          action: 'nativeTransfer',
+          protocol: 'Aerodrome Router',
+          selector: '0x',
+          sim_ok: true,
+          revert_reason: null,
+          balance_diffs: [],
+          summary: 'nativeTransfer on Aerodrome Router',
+          latency_ms: 42,
+        }
+      : pricing.apifyEventName === 'tx_risk_audit_call'
+        ? {
+            chain_id: 8453,
+            target: 'Aerodrome Router',
+            risk_score: 0,
+            risk_level: 'LOW',
+            is_safe_to_sign: true,
+            is_unlimited_approval: false,
+            is_fresh_contract: false,
+            is_unverified: false,
+            is_upgradeable_proxy: false,
+            flags: [],
+            latency_ms: 38,
+          }
+        : {
+            chain_id: 8453,
+            is_safe_to_sign: true,
+            risk_score: 0,
+            risk_level: 'LOW',
+            action: 'nativeTransfer',
+            protocol: 'Aerodrome Router',
+            sim_ok: true,
+            balance_diffs: [],
+            is_unlimited_approval: false,
+            is_fresh_contract: false,
+            flags: [],
+            latency_ms: 45,
+          };
+
+  return {
+    info: {
+      input: {
+        type: 'http' as const,
+        method: 'POST' as const,
+        bodyType: 'json' as const,
+        body: exampleInput,
+      },
+      output: {
+        type: 'json' as const,
+        example: exampleOutput,
+      },
+    },
+    schema: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      properties: {
+        input: {
+          type: 'object',
+          properties: {
+            type: { type: 'string', const: 'http' },
+            method: { type: 'string', enum: ['POST', 'PUT', 'PATCH'] },
+            bodyType: { type: 'string', enum: ['json', 'form-data', 'text'] },
+            body: {
+              type: 'object',
+              properties: {
+                chain_id: { type: 'integer', description: 'EVM chain ID (8453, 1, 42161, 10, 137)' },
+                to_address: { type: 'string', description: 'Target EVM contract 0x address' },
+                calldata: { type: 'string', description: '0x hex calldata' },
+                value_wei: { type: 'string', description: 'Native value in wei' },
+              },
+              required: ['to_address'],
+            },
+          },
+          required: ['type', 'method', 'bodyType', 'body'],
+          additionalProperties: false,
+        },
+        output: {
+          type: 'object',
+          properties: {
+            type: { type: 'string' },
+            example: {
+              type: 'object',
+              properties: {
+                chain_id: { type: 'integer' },
+                latency_ms: { type: 'integer' },
+              },
+              required: ['chain_id'],
+            },
+          },
+          required: ['type'],
+        },
+      },
+      required: ['input'],
+    },
+  };
+}
+
+function normalizePublicResourceUrl(rawUrl: string): string {
+  const cfg = loadConfig();
+  try {
+    const parsed = new URL(rawUrl);
+    return `${cfg.publicBaseUrl}${parsed.pathname}`;
+  } catch {
+    return rawUrl;
+  }
 }
 
 export function buildPaymentRequiredPayload(
@@ -51,7 +179,7 @@ export function buildPaymentRequiredPayload(
     x402Version: 2,
     error: 'Payment Required (x402 Base USDC)',
     resource: {
-      url,
+      url: normalizePublicResourceUrl(url),
       description: pricing.description,
       mimeType: 'application/json',
     },
@@ -71,11 +199,7 @@ export function buildPaymentRequiredPayload(
       },
     ],
     extensions: {
-      bazaar: {
-        discoverable: true,
-        category: 'web3-security',
-        tags: ['evm', 'calldata-decoder', 'drainer-detection', 'permit2', 'tx-simulation'],
-      },
+      bazaar: buildBazaarExtension(pricing),
     },
     free_trial: {
       endpoint: '/demo',
