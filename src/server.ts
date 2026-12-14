@@ -141,7 +141,7 @@ export function createApp(): Hono {
   // Glama connector ownership verification (public GET, before /mcp handler)
   const glamaClaimPayload = () => ({
     $schema: 'https://glama.ai/mcp/schemas/connector.json',
-    claim: process.env.GLAMA_CLAIM_TOKEN || 'glama_claim_9hXfLS3jeiPo-togNAYklyKtl5vh8suF',
+    claim: process.env.GLAMA_CLAIM_TOKEN || 'glama_claim_9hXflS3jeiPo-togNAYk1yKtl5vhBsuF',
   });
   app.get('/mcp/.well-known/glama.json', (c) => c.json(glamaClaimPayload()));
   app.get('/.well-known/glama.json', (c) => c.json(glamaClaimPayload()));
