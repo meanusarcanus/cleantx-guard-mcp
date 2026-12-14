@@ -9,8 +9,7 @@
       "type": "integer",
       "description": "Default EVM chain ID: 8453 (Base), 1 (Ethereum), 42161 (Arbitrum), 10 (Optimism), or 137 (Polygon).",
       "default": 8453,
-      "enum": [8453, 1, 42161, 10, 137],
-      "editor": "select"
+      "editor": "number"
     }
   },
   "required": []
