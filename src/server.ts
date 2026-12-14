@@ -138,6 +138,14 @@ export function createApp(): Hono {
   app.get('/.well-known/mcp.json', (c) => c.json(buildMcpManifest()));
   app.get('/.well-known/x402.json', (c) => c.json(buildX402Manifest()));
 
+  // Glama connector ownership verification (public GET, before /mcp handler)
+  const glamaClaimPayload = () => ({
+    $schema: 'https://glama.ai/mcp/schemas/connector.json',
+    claim: process.env.GLAMA_CLAIM_TOKEN || 'glama_claim_9hXfLS3jeiPo-togNAYklyKtl5vh8suF',
+  });
+  app.get('/mcp/.well-known/glama.json', (c) => c.json(glamaClaimPayload()));
+  app.get('/.well-known/glama.json', (c) => c.json(glamaClaimPayload()));
+
   app.get('/openapi.json', (c) => {
     const raw = readRootFileSafe('openapi.json');
     if (!raw) return c.json({ error: 'openapi.json not found' }, 404);
