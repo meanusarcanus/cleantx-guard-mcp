@@ -149,7 +149,10 @@ describe('CleanTx Guard MCP Verification Suite', () => {
     expect(guard.balance_diffs).toEqual(
       expect.arrayContaining([
         { asset: 'ETH', delta: '-0.1' },
-        { asset: 'USDC', delta: '>=+1' },
+        expect.objectContaining({
+          asset: 'USDC',
+          delta: expect.stringMatching(/^(>=)?\+\d+/),
+        }),
       ]),
     );
     expect(estimateTokens(guard)).toBeLessThan(150);

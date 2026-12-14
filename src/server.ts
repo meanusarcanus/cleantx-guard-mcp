@@ -9,6 +9,7 @@ import { cors } from 'hono/cors';
 import { loadConfig, SUPPORTED_CHAIN_IDS } from './config.js';
 import { checkAndIncrementFreeQuota } from './lib/cache.js';
 import { buildMcpManifest, buildX402Manifest } from './lib/manifests.js';
+import { ensureThreatIntelWarm, getThreatIntelStats } from './lib/threatIntel.js';
 import {
   dualBillingMiddleware,
   mcpDualBillingMiddleware,
@@ -124,12 +125,15 @@ export function createApp(): Hono {
   // Free health endpoint (required for Apify Standby, Fly.io, Railway, and agent probes)
   app.get('/health', (c) => {
     const cfg = loadConfig();
+    ensureThreatIntelWarm();
+    const intel = getThreatIntelStats();
     return c.json({
       status: 'ok',
       service: 'cleantx-guard-mcp',
-      version: '1.0.0',
+      version: '1.1.0',
       billing_mode: cfg.isApify ? 'apify-ppe' : cfg.x402Enabled ? 'x402-base-usdc' : 'open',
       supported_chains: SUPPORTED_CHAIN_IDS,
+      threat_intel_addresses: intel.count,
       timestamp: new Date().toISOString(),
     });
   });

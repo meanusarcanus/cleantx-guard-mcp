@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { SUPPORTED_CHAIN_IDS, type SupportedChainId } from '../config.js';
 import { decodeCalldata, fetchSourcifyMetadata } from '../lib/abiResolver.js';
 import { cacheWrap } from '../lib/cache.js';
+import { isKnownDrainerAddress } from '../lib/threatIntel.js';
 import {
   BLOCK_TIME_SECONDS,
   getKnownContract,
@@ -91,14 +92,25 @@ async function inspectContractIntel(
 ): Promise<ContractIntel> {
   const lower = address.toLowerCase();
   const known = getKnownContract(lower);
+  const feedDrainer = isKnownDrainerAddress(lower);
   if (known) {
     return {
       isContract: true,
       isVerified: known.verified,
       isProxy: false,
       isFresh: known.ageDays < 7,
-      isKnownTrusted: known.trusted,
-      isKnownDrainer: known.category === 'drainer',
+      isKnownTrusted: known.trusted && !feedDrainer,
+      isKnownDrainer: known.category === 'drainer' || feedDrainer,
+    };
+  }
+  if (feedDrainer) {
+    return {
+      isContract: true,
+      isVerified: false,
+      isProxy: false,
+      isFresh: false,
+      isKnownTrusted: false,
+      isKnownDrainer: true,
     };
   }
 

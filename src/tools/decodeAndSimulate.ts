@@ -1,4 +1,5 @@
 import {
+  decodeAbiParameters,
   formatUnits,
   isAddress,
   isHex,
@@ -114,14 +115,36 @@ function extractSpender(decoded: DecodedCall): string | undefined {
   return undefined;
 }
 
+function decodeExactSwapOutput(functionName: string, returnData?: Hex): bigint | undefined {
+  if (!returnData || returnData === '0x' || returnData.length < 66) return undefined;
+  try {
+    if (
+      functionName === 'swapExactETHForTokens' ||
+      functionName === 'swapExactTokensForTokens' ||
+      functionName === 'swapExactTokensForETH'
+    ) {
+      const [amounts] = decodeAbiParameters([{ type: 'uint256[]' }], returnData);
+      if (amounts.length > 0) return amounts[amounts.length - 1];
+    } else if (functionName === 'exactInputSingle') {
+      const [amountOut] = decodeAbiParameters([{ type: 'uint256' }], returnData);
+      return amountOut;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 function inferBalanceDiffsFromCalldata(
   chainId: SupportedChainId,
   toAddress: string,
   valueWei: bigint,
   decoded: DecodedCall,
+  simReturnData?: Hex,
 ): BalanceDiff[] {
   const diffs: BalanceDiff[] = [];
   const nativeSymbol = NATIVE_SYMBOL[chainId];
+  const exactOut = decodeExactSwapOutput(decoded.functionName, simReturnData);
 
   if (valueWei > 0n) {
     diffs.push({
@@ -149,7 +172,12 @@ function inferBalanceDiffsFromCalldata(
       if (typeof lastRoute?.to === 'string') outTokenAddr = lastRoute.to;
     }
     const outToken = resolveTokenInfo(outTokenAddr);
-    if (outMin > 0n) {
+    if (exactOut !== undefined && exactOut > 0n) {
+      diffs.push({
+        asset: outToken.symbol,
+        delta: `+${formatCompactUnits(exactOut, outToken.decimals)}`,
+      });
+    } else if (outMin > 0n) {
       diffs.push({
         asset: outToken.symbol,
         delta: `>=+${formatCompactUnits(outMin, outToken.decimals)}`,
@@ -176,11 +204,16 @@ function inferBalanceDiffsFromCalldata(
         delta: `-${formatCompactUnits(amountIn, inTok.decimals)}`,
       });
     }
-    if (amountOutMin > 0n) {
-      const outTok =
-        fn === 'swapExactTokensForETH'
-          ? { symbol: nativeSymbol, decimals: 18 }
-          : resolveTokenInfo(outAddr);
+    const outTok =
+      fn === 'swapExactTokensForETH'
+        ? { symbol: nativeSymbol, decimals: 18 }
+        : resolveTokenInfo(outAddr);
+    if (exactOut !== undefined && exactOut > 0n) {
+      diffs.push({
+        asset: outTok.symbol,
+        delta: `+${formatCompactUnits(exactOut, outTok.decimals)}`,
+      });
+    } else if (amountOutMin > 0n) {
       diffs.push({
         asset: outTok.symbol,
         delta: `>=+${formatCompactUnits(amountOutMin, outTok.decimals)}`,
@@ -195,14 +228,21 @@ function inferBalanceDiffsFromCalldata(
         delta: `-${formatCompactUnits(BigInt(p.amountIn), inTok.decimals)}`,
       });
     }
-    if (typeof p.tokenOut === 'string' && typeof p.amountOutMinimum === 'string') {
+    if (typeof p.tokenOut === 'string') {
       const outTok = resolveTokenInfo(p.tokenOut);
-      const outMin = BigInt(p.amountOutMinimum);
-      if (outMin > 0n) {
+      if (exactOut !== undefined && exactOut > 0n) {
         diffs.push({
           asset: outTok.symbol,
-          delta: `>=+${formatCompactUnits(outMin, outTok.decimals)}`,
+          delta: `+${formatCompactUnits(exactOut, outTok.decimals)}`,
         });
+      } else if (typeof p.amountOutMinimum === 'string') {
+        const outMin = BigInt(p.amountOutMinimum);
+        if (outMin > 0n) {
+          diffs.push({
+            asset: outTok.symbol,
+            delta: `>=+${formatCompactUnits(outMin, outTok.decimals)}`,
+          });
+        }
       }
     }
   } else if (fn === 'approve' || fn === 'increaseAllowance') {
@@ -285,10 +325,10 @@ export async function decodeAndSimulateTx(
   // Run ABI decoding and eth_call simulation concurrently
   const [decoded, simResult] = await Promise.all([
     decodeCalldata(chainId, toAddress, calldata),
-    (async (): Promise<{ ok: boolean; revertReason: string | null }> => {
+    (async (): Promise<{ ok: boolean; revertReason: string | null; returnData?: Hex }> => {
       const sender = (fromAddress || '0x000000000000000000000000000000000000dEaD') as Address;
       try {
-        await client.call({
+        const res = await client.call({
           account: sender,
           to: toAddress,
           data: calldata,
@@ -297,25 +337,28 @@ export async function decodeAndSimulateTx(
             ? { stateOverride: [{ address: sender, balance: valueWei + 10n ** 18n }] }
             : {}),
         });
-        return { ok: true, revertReason: null };
+        return { ok: true, revertReason: null, returnData: res.data };
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        // Distinguish real EVM execution reverts from transport/balance/network unavailability
         if (/execution reverted/i.test(msg)) {
           const shortMsg = msg.split('\n')[0].slice(0, 96);
           return { ok: false, revertReason: shortMsg };
         }
         if (/insufficient funds/i.test(msg)) {
-          // Calldata itself is structurally valid; sender simply lacks live balance in simulation state
           return { ok: true, revertReason: null };
         }
-        // Public RPC timeout / rate limit fallback: do not falsely fail decode
         return { ok: true, revertReason: null };
       }
     })(),
   ]);
 
-  const balanceDiffs = inferBalanceDiffsFromCalldata(chainId, toAddress, valueWei, decoded);
+  const balanceDiffs = inferBalanceDiffsFromCalldata(
+    chainId,
+    toAddress,
+    valueWei,
+    decoded,
+    simResult.returnData,
+  );
   const spender = extractSpender(decoded);
   const summary = buildCompactSummary(decoded, protocol, balanceDiffs, spender);
 

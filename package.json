@@ -10,6 +10,7 @@
     "start": "node --env-file-if-exists=.env dist/server.js",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:x402": "tsx scripts/test-x402-payment.ts",
     "typecheck": "tsc --noEmit"
   },
   "keywords": [
