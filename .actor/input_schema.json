@@ -1,0 +1,17 @@
+{
+  "title": "CleanTx Guard MCP Input",
+  "description": "Standby MCP server configuration. Connect your MCP client to /mcp or call REST endpoints (/api/v1/preflight, /api/v1/decode, /api/v1/risk-audit).",
+  "type": "object",
+  "schemaVersion": 1,
+  "properties": {
+    "chain_id": {
+      "title": "Default EVM Chain ID",
+      "type": "integer",
+      "description": "Default EVM chain ID: 8453 (Base), 1 (Ethereum), 42161 (Arbitrum), 10 (Optimism), or 137 (Polygon).",
+      "default": 8453,
+      "enum": [8453, 1, 42161, 10, 137],
+      "editor": "select"
+    }
+  },
+  "required": []
+}

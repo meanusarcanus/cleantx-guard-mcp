@@ -1,0 +1,17 @@
+{
+  "actorOutputSchemaVersion": 1,
+  "title": "CleanTx Guard MCP Output",
+  "description": "Standby MCP and REST API server responses (<150 tokens JSON with is_safe_to_sign, risk_score, and net balance diffs).",
+  "properties": {
+    "mcpEndpoint": {
+      "type": "string",
+      "title": "MCP Streamable HTTP Endpoint",
+      "template": "https://meanusarcanus--cleantx-guard-mcp.apify.actor/mcp"
+    },
+    "healthEndpoint": {
+      "type": "string",
+      "title": "Health Check Endpoint",
+      "template": "https://meanusarcanus--cleantx-guard-mcp.apify.actor/health"
+    }
+  }
+}
