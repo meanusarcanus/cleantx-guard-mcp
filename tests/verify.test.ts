@@ -402,12 +402,10 @@ describe('CleanTx Guard MCP Verification Suite', () => {
     expect(badMethodJson.error.code).toBe(-32601);
   });
 
-  it('(i) formats Telegram alerts and enforces cooldown on unpaid hits while always alerting on paid calls', async () => {
+  it('(i) sends Telegram alerts ONLY for paid calls and suppresses unpaid traffic', async () => {
     clearTelemetryCooldownsForTesting();
     process.env.TELEGRAM_BOT_TOKEN = 'test-bot-token';
     process.env.TELEGRAM_CHAT_ID = '123456';
-    process.env.TELEGRAM_NOTIFY_ALL = 'true';
-    process.env.TELEGRAM_ALERT_COOLDOWN_SEC = '300';
 
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
@@ -427,22 +425,12 @@ describe('CleanTx Guard MCP Verification Suite', () => {
         caller: '203.0.113.5',
       };
 
-      // First unpaid hit alerts; immediate second hit in same bucket is rate-limited
-      expect(await notifyTelegram(unpaidEvt)).toBe(true);
+      // Unpaid hits (402 challenges, demos, discovery, bots) never trigger Telegram
       expect(await notifyTelegram(unpaidEvt)).toBe(false);
-      // Liveness/monitoring bots (e.g. mcpbeat) are silently ignored for unpaid hits
-      expect(
-        await notifyTelegram({
-          ...unpaidEvt,
-          path: '/mcp',
-          protocol: 'mcp',
-          status: 200,
-          user_agent: 'mcpbeat/0.1 (+https://mcpbeat.com/bot/; liveness check)',
-        }),
-      ).toBe(false);
-      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(await notifyTelegram({ ...unpaidEvt, protocol: 'discovery', status: 200 })).toBe(false);
+      expect(fetchSpy).toHaveBeenCalledTimes(0);
 
-      // Paid calls ALWAYS alert (no cooldown suppression) and include BaseScan tx link
+      // Paid calls ALWAYS alert and include BaseScan tx link
       const paidEvt: RequestTelemetryEvent = {
         ...unpaidEvt,
         status: 200,
@@ -453,13 +441,11 @@ describe('CleanTx Guard MCP Verification Suite', () => {
       expect(formatTelegramMessage(paidEvt)).toContain('https://basescan.org/tx/0xabc123');
       expect(await notifyTelegram(paidEvt)).toBe(true);
       expect(await notifyTelegram(paidEvt)).toBe(true);
-      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
     } finally {
       fetchSpy.mockRestore();
       delete process.env.TELEGRAM_BOT_TOKEN;
       delete process.env.TELEGRAM_CHAT_ID;
-      delete process.env.TELEGRAM_NOTIFY_ALL;
-      delete process.env.TELEGRAM_ALERT_COOLDOWN_SEC;
     }
   });
 
