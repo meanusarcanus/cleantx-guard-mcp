@@ -71,6 +71,8 @@ export function formatTelegramMessage(evt: RequestTelemetryEvent): string {
   return lines.join('\n');
 }
 
+const LIVENESS_BOT_UA_RE = /liveness check|mcpbeat|uptime|healthcheck|monitoring|statuscake|pingdom|datadog/i;
+
 export async function notifyTelegram(evt: RequestTelemetryEvent): Promise<boolean> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
@@ -78,9 +80,12 @@ export async function notifyTelegram(evt: RequestTelemetryEvent): Promise<boolea
     return false;
   }
 
-  // Always alert on paid calls; non-paid calls can be disabled or rate-limited
+  // Always alert on paid calls; non-paid calls can be disabled, bot-filtered, or rate-limited
   if (!evt.paid) {
     if (process.env.TELEGRAM_NOTIFY_ALL === 'false') {
+      return false;
+    }
+    if (evt.user_agent && LIVENESS_BOT_UA_RE.test(evt.user_agent)) {
       return false;
     }
     const cooldownSec = Math.max(0, Number(process.env.TELEGRAM_ALERT_COOLDOWN_SEC || 300));

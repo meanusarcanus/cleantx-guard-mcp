@@ -430,6 +430,16 @@ describe('CleanTx Guard MCP Verification Suite', () => {
       // First unpaid hit alerts; immediate second hit in same bucket is rate-limited
       expect(await notifyTelegram(unpaidEvt)).toBe(true);
       expect(await notifyTelegram(unpaidEvt)).toBe(false);
+      // Liveness/monitoring bots (e.g. mcpbeat) are silently ignored for unpaid hits
+      expect(
+        await notifyTelegram({
+          ...unpaidEvt,
+          path: '/mcp',
+          protocol: 'mcp',
+          status: 200,
+          user_agent: 'mcpbeat/0.1 (+https://mcpbeat.com/bot/; liveness check)',
+        }),
+      ).toBe(false);
       expect(fetchSpy).toHaveBeenCalledTimes(1);
 
       // Paid calls ALWAYS alert (no cooldown suppression) and include BaseScan tx link
