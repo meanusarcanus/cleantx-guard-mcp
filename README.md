@@ -16,7 +16,9 @@ CleanTx Guard MCP bundles three high-utility Web3 security tools into a single s
 | `decode_and_simulate_tx` (`POST /api/v1/decode`) | `$0.005` | `tx_decode_call` | Sourcify + 4byte ABI decode & `eth_call` net balance-diff simulation |
 | `check_approval_and_drainer_risk` (`POST /api/v1/risk-audit`) | `$0.01` | `tx_risk_audit_call` | Permit2, unlimited ERC-20 approve, `setApprovalForAll`, proxy, age & verification audit |
 | `preflight_tx_guard` (`POST /api/v1/preflight`) | `$0.012` | `tx_guard_call` | Bundled 1-call decode + simulation + risk audit (< 150 tokens JSON) |
-| `POST /demo` & `GET /health` | **Free** | **Free** | 3 free calls/day per IP or wallet to verify schema & latency |
+| `audit_a2a_agent` (`POST /api/v1/audit-a2a`) | `$0.005` | `a2a_agent_audit_call` | Signed Agent Card & A2A security audit (schema, JWS, live TLS, DNS SPF/DMARC, host spoofing, x402 drainer payee) |
+| `POST /demo`, `POST /demo/a2a`, `GET /health` | **Free** | **Free** | 3 free calls/day per IP or wallet to verify schema & latency |
+| `GET /.well-known/agent.json` & `POST /a2a` | Per-skill | Per-skill | Full A2A v0.3 Agent Card + deterministic JSON-RPC 2.0 `message/send` endpoint |
 
 Supported EVM chains out of the box (with $0 public RPC fallbacks): **Base (`8453`)**, **Ethereum (`1`)**, **Arbitrum (`42161`)**, **Optimism (`10`)**, **Polygon (`137`)**.
 
@@ -105,6 +107,26 @@ if (!guard.is_safe_to_sign) throw new Error(`Blocked: ${guard.flags.join(', ')}`
     "value_wei": "{{$json.value}}"
   }
   ```
+
+### 5. Google ADK / CrewAI / LangGraph (A2A Agent Card Pre-Flight Guard)
+
+Use [examples/a2a_agent_guard.py](examples/a2a_agent_guard.py) (zero third-party dependencies) to audit any remote A2A agent URL before delegating tasks or paying via x402:
+
+```python
+from examples.a2a_agent_guard import assert_trusted_a2a_agent
+
+# Fail-closed check: verifies /.well-known/agent.json schema, JWS signature,
+# live TLS cert, DNS SPF/DMARC, host spoofing, and x402 drainer payees
+verdict = assert_trusted_a2a_agent("https://partner-agent.example.com")
+```
+
+Or test immediately against the live deployment:
+
+```bash
+curl -sS -X POST https://cleantx-guard-mcp-production.up.railway.app/demo/a2a \
+  -H "Content-Type: application/json" \
+  -d '{"agent_url":"https://cleantx-guard-mcp-production.up.railway.app"}'
+```
 
 ---
 
