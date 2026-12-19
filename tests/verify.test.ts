@@ -240,4 +240,157 @@ describe('CleanTx Guard MCP Verification Suite', () => {
     });
     expect(callRes.status).toBe(402);
   });
+
+  it('(g) serves valid A2A Agent Card at /.well-known/agent.json and /.well-known/agent-card.json', async () => {
+    const res = await app.request('/.well-known/agent.json');
+    expect(res.status).toBe(200);
+    const card = await res.json();
+    expect(card.protocolVersion).toBe('0.3.0');
+    expect(card.name).toBe('CleanTx Guard');
+    expect(card.preferredTransport).toBe('JSONRPC');
+    expect(card.url).toMatch(/\/a2a$/);
+    expect(card.skills.map((s: { id: string }) => s.id)).toEqual([
+      'preflight_tx_guard',
+      'decode_and_simulate_tx',
+      'check_approval_and_drainer_risk',
+    ]);
+    expect(card.capabilities.extensions[0].params.asset).toBe(BASE_USDC_ADDRESS);
+
+    const aliasRes = await app.request('/.well-known/agent-card.json');
+    expect(aliasRes.status).toBe(200);
+    expect(await aliasRes.json()).toEqual(card);
+  });
+
+  it('(h) enforces per-skill x402 402 on POST /a2a message/send and executes deterministically when authorized', async () => {
+    // 1. Free discovery via JSON-RPC agent/getAuthenticatedExtendedCard
+    const cardRpcRes = await app.request('/a2a', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'card-1',
+        method: 'agent/getAuthenticatedExtendedCard',
+      }),
+    });
+    expect(cardRpcRes.status).toBe(200);
+    const cardRpc = await cardRpcRes.json();
+    expect(cardRpc.result.name).toBe('CleanTx Guard');
+
+    // 2. Unpaid message/send for decode_and_simulate_tx returns 402 priced at $0.005 (5000 atomic USDC)
+    const unpaidRes = await app.request('/a2a', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'pay-1',
+        method: 'message/send',
+        params: {
+          message: {
+            role: 'user',
+            parts: [
+              {
+                kind: 'data',
+                data: {
+                  skill: 'decode_and_simulate_tx',
+                  chain_id: 8453,
+                  to_address: AERODROME_ROUTER_BASE,
+                  calldata: '0x',
+                },
+              },
+            ],
+          },
+        },
+      }),
+    });
+    expect(unpaidRes.status).toBe(402);
+    const unpaidBody = await unpaidRes.json();
+    expect(unpaidBody.accepts[0].amount).toBe('5000');
+
+    // 3. When x402 is disabled (local dev bypass), message/send executes deterministically
+    process.env.X402_ENABLED = 'false';
+    const maliciousCalldata = encodeFunctionData({
+      abi: PERMIT2_ABI,
+      functionName: 'approve',
+      args: [BASE_USDC_ADDRESS, KNOWN_DRAINER_SPENDER, MAX_UINT160, FAR_FUTURE_EXPIRATION],
+    });
+
+    const execRes = await app.request('/a2a', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'exec-1',
+        method: 'message/send',
+        params: {
+          id: 'task-permit2',
+          message: {
+            role: 'user',
+            parts: [
+              {
+                kind: 'data',
+                data: {
+                  skill: 'check_approval_and_drainer_risk',
+                  chain_id: 8453,
+                  to_address: PERMIT2_ADDRESS,
+                  calldata: maliciousCalldata,
+                  from_address: DEMO_WALLET,
+                  value_wei: '0',
+                },
+              },
+            ],
+          },
+        },
+      }),
+    });
+    expect(execRes.status).toBe(200);
+    const execJson = await execRes.json();
+    expect(execJson.id).toBe('exec-1');
+    expect(execJson.result.kind).toBe('task');
+    expect(execJson.result.id).toBe('task-permit2');
+    expect(execJson.result.status.state).toBe('completed');
+    expect(execJson.result.metadata.deterministic).toBe(true);
+    expect(execJson.result.metadata.llm_tokens_used).toBe(0);
+    const verdict = execJson.result.artifacts[0].parts[0].data;
+    expect(verdict.risk_score).toBeGreaterThanOrEqual(85);
+    expect(verdict.is_safe_to_sign).toBe(false);
+
+    // 4. Legacy tasks/send with JSON TextPart works and unknown method returns -32601
+    const textPartRes = await app.request('/a2a', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'exec-2',
+        method: 'tasks/send',
+        params: {
+          message: {
+            role: 'user',
+            parts: [
+              {
+                kind: 'text',
+                text: JSON.stringify({
+                  chain_id: 8453,
+                  to_address: AERODROME_ROUTER_BASE,
+                  calldata: '0x',
+                }),
+              },
+            ],
+          },
+        },
+      }),
+    });
+    expect(textPartRes.status).toBe(200);
+    const textPartJson = await textPartRes.json();
+    expect(textPartJson.result.status.state).toBe('completed');
+    expect(textPartJson.result.metadata.skill).toBe('preflight_tx_guard');
+
+    const badMethodRes = await app.request('/a2a', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 'bad-1', method: 'tasks/unknown' }),
+    });
+    expect(badMethodRes.status).toBe(200);
+    const badMethodJson = await badMethodRes.json();
+    expect(badMethodJson.error.code).toBe(-32601);
+  });
 });

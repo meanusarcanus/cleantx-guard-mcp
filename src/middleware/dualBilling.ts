@@ -5,6 +5,7 @@ import {
   PRICING,
   type RoutePricing,
 } from '../config.js';
+import { extractA2ASkillFromBody } from '../lib/a2a.js';
 
 export type PricingTier = keyof typeof PRICING;
 
@@ -378,6 +379,40 @@ export function mcpDualBillingMiddleware(): MiddlewareHandler {
       }
     } catch {
       // Malformed JSON will be handled by MCP transport
+    }
+
+    if (!tier) {
+      await next();
+      return;
+    }
+
+    const delegate = dualBillingMiddleware(tier);
+    return delegate(c, next);
+  };
+}
+
+/**
+ * A2A-aware dual billing middleware for POST /a2a:
+ * Allows free discovery (agent/getAuthenticatedExtendedCard) and bills
+ * message/send and tasks/send per requested skill tier.
+ */
+export function a2aDualBillingMiddleware(): MiddlewareHandler {
+  return async (c: Context, next: Next) => {
+    if (c.req.method !== 'POST') {
+      await next();
+      return;
+    }
+
+    let tier: PricingTier | undefined;
+    try {
+      const cloned = c.req.raw.clone();
+      const body: unknown = await cloned.json();
+      const skill = extractA2ASkillFromBody(body);
+      if (skill) {
+        tier = TOOL_TO_TIER[skill] || 'preflight';
+      }
+    } catch {
+      // Malformed JSON will be handled by A2A handler with JSON-RPC -32700/-32600
     }
 
     if (!tier) {

@@ -7,10 +7,12 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { loadConfig, SUPPORTED_CHAIN_IDS } from './config.js';
+import { handleA2ARequest } from './lib/a2a.js';
 import { checkAndIncrementFreeQuota } from './lib/cache.js';
-import { buildMcpManifest, buildX402Manifest } from './lib/manifests.js';
+import { buildA2AAgentCard, buildMcpManifest, buildX402Manifest } from './lib/manifests.js';
 import { ensureThreatIntelWarm, getThreatIntelStats } from './lib/threatIntel.js';
 import {
+  a2aDualBillingMiddleware,
   dualBillingMiddleware,
   mcpDualBillingMiddleware,
 } from './middleware/dualBilling.js';
@@ -141,6 +143,8 @@ export function createApp(): Hono {
   // Machine-readable discovery manifests
   app.get('/.well-known/mcp.json', (c) => c.json(buildMcpManifest()));
   app.get('/.well-known/x402.json', (c) => c.json(buildX402Manifest()));
+  app.get('/.well-known/agent.json', (c) => c.json(buildA2AAgentCard()));
+  app.get('/.well-known/agent-card.json', (c) => c.json(buildA2AAgentCard()));
 
   // Glama connector ownership verification (public GET, before /mcp handler)
   const glamaClaimPayload = () => ({
@@ -241,14 +245,40 @@ export function createApp(): Hono {
     return response;
   });
 
+  // A2A JSON-RPC 2.0 Endpoint (/a2a) - deterministic message/send & tasks/send with dual billing
+  app.post('/a2a', a2aDualBillingMiddleware(), async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json(
+        {
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32700, message: 'Parse error: invalid JSON body' },
+        },
+        400,
+      );
+    }
+
+    const result = await handleA2ARequest(body);
+    return c.json(result.body, result.status);
+  });
+
   // Root landing summary for humans & discovery crawlers
   app.get('/', (c) =>
     c.json({
       service: 'CleanTx Guard MCP',
       docs: '/SKILL.md',
       mcp: '/mcp',
+      a2a: '/a2a',
       openapi: '/openapi.json',
-      discovery: ['/.well-known/mcp.json', '/.well-known/x402.json'],
+      discovery: [
+        '/.well-known/mcp.json',
+        '/.well-known/x402.json',
+        '/.well-known/agent.json',
+        '/.well-known/agent-card.json',
+      ],
       free_demo: 'POST /demo',
       health: 'GET /health',
     }),
