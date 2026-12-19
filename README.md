@@ -157,3 +157,9 @@ fly launch --dockerfile Dockerfile
 ### Deploy to Cloudflare Workers
 
 `src/server.ts` exports the Hono app as `export default app`, compatible with `wrangler` (`nodejs_compat` flag enabled).
+
+---
+
+## Need a Custom A2A or MCP Adapter?
+
+Need your internal REST API, n8n workflow, or database wrapped into a production **A2A + MCP** server (with auth, schema validation, tests, and Docker/VPS deployment)? [Book a fixed-fee build on Contra](https://contra.com/s/ZFAv3grl-production-a2-a-and-mcp-server-adapter-for-your-api-or-n8n).
