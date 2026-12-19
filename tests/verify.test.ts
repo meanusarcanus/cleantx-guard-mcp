@@ -1,7 +1,13 @@
 import { encodeFunctionData, parseAbi } from 'viem';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BASE_USDC_ADDRESS } from '../src/config.js';
 import { clearCachesForTesting } from '../src/lib/cache.js';
+import {
+  clearTelemetryCooldownsForTesting,
+  formatTelegramMessage,
+  notifyTelegram,
+  type RequestTelemetryEvent,
+} from '../src/lib/telemetry.js';
 import { app } from '../src/server.js';
 import { preflightTxGuard } from '../src/tools/bundledPreflight.js';
 import { checkApprovalAndDrainerRisk } from '../src/tools/drainerRiskAudit.js';
@@ -392,5 +398,56 @@ describe('CleanTx Guard MCP Verification Suite', () => {
     expect(badMethodRes.status).toBe(200);
     const badMethodJson = await badMethodRes.json();
     expect(badMethodJson.error.code).toBe(-32601);
+  });
+
+  it('(i) formats Telegram alerts and enforces cooldown on unpaid hits while always alerting on paid calls', async () => {
+    clearTelemetryCooldownsForTesting();
+    process.env.TELEGRAM_BOT_TOKEN = 'test-bot-token';
+    process.env.TELEGRAM_CHAT_ID = '123456';
+    process.env.TELEGRAM_NOTIFY_ALL = 'true';
+    process.env.TELEGRAM_ALERT_COOLDOWN_SEC = '300';
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+
+    try {
+      const unpaidEvt: RequestTelemetryEvent = {
+        event: 'agent_request',
+        timestamp: new Date().toISOString(),
+        protocol: 'a2a',
+        method: 'POST',
+        path: '/a2a',
+        skill: 'preflight_tx_guard',
+        status: 402,
+        latency_ms: 5,
+        paid: false,
+        caller: '203.0.113.5',
+      };
+
+      // First unpaid hit alerts; immediate second hit in same bucket is rate-limited
+      expect(await notifyTelegram(unpaidEvt)).toBe(true);
+      expect(await notifyTelegram(unpaidEvt)).toBe(false);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      // Paid calls ALWAYS alert (no cooldown suppression) and include BaseScan tx link
+      const paidEvt: RequestTelemetryEvent = {
+        ...unpaidEvt,
+        status: 200,
+        paid: true,
+        price_usd: '$0.012',
+        tx_hash: '0xabc123',
+      };
+      expect(formatTelegramMessage(paidEvt)).toContain('https://basescan.org/tx/0xabc123');
+      expect(await notifyTelegram(paidEvt)).toBe(true);
+      expect(await notifyTelegram(paidEvt)).toBe(true);
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      fetchSpy.mockRestore();
+      delete process.env.TELEGRAM_BOT_TOKEN;
+      delete process.env.TELEGRAM_CHAT_ID;
+      delete process.env.TELEGRAM_NOTIFY_ALL;
+      delete process.env.TELEGRAM_ALERT_COOLDOWN_SEC;
+    }
   });
 });

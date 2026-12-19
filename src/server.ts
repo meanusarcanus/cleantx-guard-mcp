@@ -7,9 +7,16 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { loadConfig, SUPPORTED_CHAIN_IDS } from './config.js';
-import { handleA2ARequest } from './lib/a2a.js';
+import { extractA2ASkillFromBody, handleA2ARequest } from './lib/a2a.js';
 import { checkAndIncrementFreeQuota } from './lib/cache.js';
 import { buildA2AAgentCard, buildMcpManifest, buildX402Manifest } from './lib/manifests.js';
+import {
+  getRequestPayment,
+  logRequestEvent,
+  notifyTelegram,
+  type RequestTelemetryEvent,
+  type TelemetryProtocol,
+} from './lib/telemetry.js';
 import { ensureThreatIntelWarm, getThreatIntelStats } from './lib/threatIntel.js';
 import {
   a2aDualBillingMiddleware,
@@ -123,6 +130,75 @@ export function createApp(): Hono {
       ],
     }),
   );
+
+  // Structured request telemetry + optional Telegram notifications (skips /health)
+  app.use('*', async (c, next) => {
+    const path = new URL(c.req.url).pathname;
+    let protocol: TelemetryProtocol | null = null;
+    if (path === '/a2a') protocol = 'a2a';
+    else if (path === '/mcp') protocol = 'mcp';
+    else if (path.startsWith('/api/v1/')) protocol = 'rest';
+    else if (path === '/demo') protocol = 'demo';
+    else if (path === '/.well-known/agent.json' || path === '/.well-known/agent-card.json') {
+      protocol = 'discovery';
+    }
+
+    if (!protocol) {
+      await next();
+      return;
+    }
+
+    let skill: string | undefined;
+    if (protocol === 'rest') {
+      skill = path.replace('/api/v1/', '');
+    } else if (c.req.method === 'POST') {
+      try {
+        const body: unknown = await c.req.raw.clone().json();
+        if (protocol === 'a2a') {
+          skill = extractA2ASkillFromBody(body) ?? undefined;
+        } else if (
+          protocol === 'mcp' &&
+          typeof body === 'object' &&
+          body !== null &&
+          (body as { method?: unknown }).method === 'tools/call'
+        ) {
+          const name = (body as { params?: { name?: unknown } }).params?.name;
+          if (typeof name === 'string') skill = name;
+        }
+      } catch {
+        // Ignore parse errors; route handler handles malformed JSON
+      }
+    }
+
+    const startedAt = Date.now();
+    await next();
+
+    const payment = getRequestPayment(c.req.raw);
+    const caller =
+      c.req.header('x-wallet-address')?.toLowerCase() ||
+      c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
+      c.req.header('cf-connecting-ip') ||
+      'unknown';
+
+    const evt: RequestTelemetryEvent = {
+      event: 'agent_request',
+      timestamp: new Date().toISOString(),
+      protocol,
+      method: c.req.method,
+      path,
+      skill,
+      status: c.res.status,
+      latency_ms: Date.now() - startedAt,
+      paid: Boolean(payment?.paid),
+      price_usd: payment?.priceUsd,
+      tx_hash: payment?.txHash,
+      caller,
+      user_agent: c.req.header('user-agent') || undefined,
+    };
+
+    logRequestEvent(evt);
+    void notifyTelegram(evt);
+  });
 
   // Free health endpoint (required for Apify Standby, Fly.io, Railway, and agent probes)
   app.get('/health', (c) => {

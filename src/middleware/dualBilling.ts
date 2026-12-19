@@ -6,6 +6,7 @@ import {
   type RoutePricing,
 } from '../config.js';
 import { extractA2ASkillFromBody } from '../lib/a2a.js';
+import { recordRequestPayment } from '../lib/telemetry.js';
 
 export type PricingTier = keyof typeof PRICING;
 
@@ -319,6 +320,11 @@ export function dualBillingMiddleware(tier: PricingTier): MiddlewareHandler {
       await next();
       if (c.res.status >= 200 && c.res.status < 300) {
         await chargeApifyEvent(pricing.apifyEventName);
+        recordRequestPayment(c.req.raw, {
+          paid: true,
+          priceUsd: pricing.priceUsd,
+          tier,
+        });
       }
       return;
     }
@@ -342,6 +348,13 @@ export function dualBillingMiddleware(tier: PricingTier): MiddlewareHandler {
     if (!verification.valid) {
       return create402Response(c, pricing);
     }
+
+    recordRequestPayment(c.req.raw, {
+      paid: true,
+      priceUsd: pricing.priceUsd,
+      txHash: verification.txHash,
+      tier,
+    });
 
     await next();
     if (verification.txHash) {
