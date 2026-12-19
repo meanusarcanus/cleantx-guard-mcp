@@ -24,6 +24,10 @@ import {
   mcpDualBillingMiddleware,
 } from './middleware/dualBilling.js';
 import {
+  auditA2AAgent,
+  AuditA2AAgentInputSchema,
+} from './tools/a2aSecurityAudit.js';
+import {
   preflightTxGuard,
   PreflightTxGuardInputSchema,
 } from './tools/bundledPreflight.js';
@@ -101,6 +105,22 @@ export function createMcpServer(): McpServer {
     },
   );
 
+  server.registerTool(
+    'audit_a2a_agent',
+    {
+      title: 'Signed Agent Card & A2A Security Auditor',
+      description:
+        'Pre-flight security audit for remote A2A agents (Google ADK / CrewAI / LangGraph): validates /.well-known/agent.json schema, JWS signatures, live TLS cert, DNS SPF/DMARC, endpoint host spoofing, and x402 drainer payee addresses.',
+      inputSchema: AuditA2AAgentInputSchema.shape,
+    },
+    async (args) => {
+      const result = await auditA2AAgent(args);
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result) }],
+      };
+    },
+  );
+
   return server;
 }
 
@@ -138,7 +158,7 @@ export function createApp(): Hono {
     if (path === '/a2a') protocol = 'a2a';
     else if (path === '/mcp') protocol = 'mcp';
     else if (path.startsWith('/api/v1/')) protocol = 'rest';
-    else if (path === '/demo') protocol = 'demo';
+    else if (path === '/demo' || path === '/demo/a2a') protocol = 'demo';
     else if (path === '/.well-known/agent.json' || path === '/.well-known/agent-card.json') {
       protocol = 'discovery';
     }
@@ -275,6 +295,39 @@ export function createApp(): Hono {
     }
   });
 
+  // Free rate-limited /demo/a2a endpoint (3 calls/IP or wallet/day) for A2A Agent Card auditing
+  app.post('/demo/a2a', async (c) => {
+    const cfg = loadConfig();
+    const identity =
+      c.req.header('x-wallet-address')?.toLowerCase() ||
+      c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
+      c.req.header('cf-connecting-ip') ||
+      'local-client';
+
+    const quota = checkAndIncrementFreeQuota(identity, cfg.freeDailyLimit);
+    c.header('X-RateLimit-Remaining', String(quota.remaining));
+
+    if (!quota.allowed) {
+      return c.json(
+        {
+          error: 'Daily free demo quota exceeded',
+          limit: cfg.freeDailyLimit,
+          upgrade: 'Use /api/v1/audit-a2a with x402 Base USDC ($0.005/call) or POST /a2a.',
+        },
+        429,
+      );
+    }
+
+    try {
+      const body = await c.req.json();
+      const result = await auditA2AAgent(body);
+      return c.json(result);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Invalid A2A audit request payload';
+      return c.json({ error: msg }, 400);
+    }
+  });
+
   // Paid REST API v1 endpoints (Dual-rail: x402 Base USDC or Apify PPE)
   app.post('/api/v1/decode', dualBillingMiddleware('decode'), async (c) => {
     try {
@@ -305,6 +358,17 @@ export function createApp(): Hono {
       return c.json(result);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Invalid preflight request';
+      return c.json({ error: msg }, 400);
+    }
+  });
+
+  app.post('/api/v1/audit-a2a', dualBillingMiddleware('a2aAudit'), async (c) => {
+    try {
+      const body = await c.req.json();
+      const result = await auditA2AAgent(body);
+      return c.json(result);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Invalid A2A audit request';
       return c.json({ error: msg }, 400);
     }
   });

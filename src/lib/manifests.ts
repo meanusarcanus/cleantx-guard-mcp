@@ -37,6 +37,12 @@ export function buildMcpManifest() {
           'Detect wallet drainer and malicious Permit2, ERC-20 unlimited approve, or NFT setApprovalForAll traps with contract age, proxy, and bytecode verification audit.',
         price_usd: PRICING.riskAudit.priceUsd,
       },
+      {
+        name: 'audit_a2a_agent',
+        description:
+          'Signed Agent Card & A2A security auditor: validates remote /.well-known/agent.json schema, JWS signatures, TLS certificate expiry, DNS SPF/DMARC, endpoint host spoofing, and x402 drainer payee addresses.',
+        price_usd: PRICING.a2aAudit.priceUsd,
+      },
     ],
     sla: {
       target_latency_ms: 250,
@@ -126,6 +132,14 @@ export function buildX402Manifest() {
         priceUsd: PRICING.riskAudit.priceUsd,
         amountAtomic: PRICING.riskAudit.atomicUsdc,
         description: PRICING.riskAudit.description,
+      },
+      {
+        method: 'POST',
+        path: '/api/v1/audit-a2a',
+        tool: 'audit_a2a_agent',
+        priceUsd: PRICING.a2aAudit.priceUsd,
+        amountAtomic: PRICING.a2aAudit.atomicUsdc,
+        description: PRICING.a2aAudit.description,
       },
     ],
     freeEndpoints: [
@@ -220,6 +234,20 @@ export function buildA2AAgentCard() {
         ],
         'x-price-usd': PRICING.riskAudit.priceUsd,
         'x-amount-atomic-usdc': PRICING.riskAudit.atomicUsdc,
+      },
+      {
+        id: 'audit_a2a_agent',
+        name: 'Signed Agent Card & A2A Security Auditor',
+        description:
+          'Pre-flight security audit of any remote A2A agent URL: validates /.well-known/agent.json schema, JWS card signatures, TLS certificate validity, DNS SPF/DMARC, host spoofing, and x402 drainer payee addresses.',
+        tags: ['a2a', 'agent-card', 'security', 'tls', 'dns', 'jws', 'x402'],
+        inputModes: ['application/json', 'text/plain'],
+        outputModes: ['application/json'],
+        examples: [
+          '{"skill":"audit_a2a_agent","agent_url":"https://cleantx-guard-mcp-production.up.railway.app"}',
+        ],
+        'x-price-usd': PRICING.a2aAudit.priceUsd,
+        'x-amount-atomic-usdc': PRICING.a2aAudit.atomicUsdc,
       },
     ],
   };

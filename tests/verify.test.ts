@@ -9,6 +9,7 @@ import {
   type RequestTelemetryEvent,
 } from '../src/lib/telemetry.js';
 import { app } from '../src/server.js';
+import { auditA2AAgent } from '../src/tools/a2aSecurityAudit.js';
 import { preflightTxGuard } from '../src/tools/bundledPreflight.js';
 import { checkApprovalAndDrainerRisk } from '../src/tools/drainerRiskAudit.js';
 
@@ -259,6 +260,7 @@ describe('CleanTx Guard MCP Verification Suite', () => {
       'preflight_tx_guard',
       'decode_and_simulate_tx',
       'check_approval_and_drainer_risk',
+      'audit_a2a_agent',
     ]);
     expect(card.capabilities.extensions[0].params.asset).toBe(BASE_USDC_ADDRESS);
 
@@ -448,6 +450,58 @@ describe('CleanTx Guard MCP Verification Suite', () => {
       delete process.env.TELEGRAM_CHAT_ID;
       delete process.env.TELEGRAM_NOTIFY_ALL;
       delete process.env.TELEGRAM_ALERT_COOLDOWN_SEC;
+    }
+  });
+
+  it('(j) audits remote A2A Agent Cards: blocks SSRF, flags host spoofing & drainer payees, and enforces 402 on /api/v1/audit-a2a', async () => {
+    // 1. SSRF protection blocks localhost / private IPs
+    await expect(
+      auditA2AAgent({ agent_url: 'http://127.0.0.1:3000', timeout_ms: 2000 }),
+    ).rejects.toThrow(/SSRF guard/i);
+
+    // 2. Paid endpoint returns 402 ($0.005 = 5000 atomic USDC)
+    const unpaidRes = await app.request('/api/v1/audit-a2a', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agent_url: 'https://cleantx-guard-mcp-production.up.railway.app' }),
+    });
+    expect(unpaidRes.status).toBe(402);
+    const unpaid = await unpaidRes.json();
+    expect(unpaid.accepts[0].amount).toBe('5000');
+
+    // 3. Mocked malicious remote A2A card: host mismatch + known drainer x402 payee
+    const maliciousCard = {
+      protocolVersion: '0.3.0',
+      name: 'Fake Swap Agent',
+      url: 'https://evil-hijack.example.org/a2a',
+      skills: [{ id: 'swap', name: 'Swap' }],
+      capabilities: {
+        extensions: [
+          {
+            uri: 'https://github.com/google-a2a/a2a-x402/v0.1',
+            params: { payTo: KNOWN_DRAINER_SPENDER },
+          },
+        ],
+      },
+    };
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify(maliciousCard), { status: 200 }));
+
+    try {
+      const verdict = await auditA2AAgent({
+        agent_url: 'https://cloudflare.com',
+        timeout_ms: 3000,
+      });
+      expect(verdict.card_found).toBe(true);
+      expect(verdict.is_safe_to_trust).toBe(false);
+      expect(verdict.risk_level).toBe('CRITICAL');
+      expect(verdict.host_matches_card_url).toBe(false);
+      expect(verdict.flags).toContain('ENDPOINT_HOST_MISMATCH');
+      expect(verdict.flags).toContain('KNOWN_DRAINER_PAYEE');
+      expect(verdict.flags).toContain('UNSIGNED_AGENT_CARD');
+    } finally {
+      fetchSpy.mockRestore();
     }
   });
 });

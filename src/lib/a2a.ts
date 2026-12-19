@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { auditA2AAgent, AuditA2AAgentInputSchema } from '../tools/a2aSecurityAudit.js';
 import {
   preflightTxGuard,
   PreflightTxGuardInputSchema,
@@ -18,6 +19,7 @@ export const A2A_SKILLS = [
   'preflight_tx_guard',
   'decode_and_simulate_tx',
   'check_approval_and_drainer_risk',
+  'audit_a2a_agent',
 ] as const;
 
 export type A2ASkillId = (typeof A2A_SKILLS)[number];
@@ -275,6 +277,9 @@ export async function handleA2ARequest(body: unknown): Promise<{
         break;
       case 'preflight_tx_guard':
         toolResult = await preflightTxGuard(PreflightTxGuardInputSchema.parse(toolArgs));
+        break;
+      case 'audit_a2a_agent':
+        toolResult = await auditA2AAgent(AuditA2AAgentInputSchema.parse(toolArgs));
         break;
     }
 

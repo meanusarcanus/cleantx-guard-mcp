@@ -12,7 +12,7 @@ export interface RoutePricing {
   description: string;
 }
 
-export const PRICING: Record<'decode' | 'riskAudit' | 'preflight', RoutePricing> = {
+export const PRICING: Record<'decode' | 'riskAudit' | 'preflight' | 'a2aAudit', RoutePricing> = {
   decode: {
     priceUsd: '$0.005',
     atomicUsdc: '5000',
@@ -30,6 +30,12 @@ export const PRICING: Record<'decode' | 'riskAudit' | 'preflight', RoutePricing>
     atomicUsdc: '12000',
     apifyEventName: 'tx_guard_call',
     description: 'Bundled pre-flight transaction guard: calldata decode + balance simulation + drainer risk audit',
+  },
+  a2aAudit: {
+    priceUsd: '$0.005',
+    atomicUsdc: '5000',
+    apifyEventName: 'a2a_agent_audit_call',
+    description: 'Signed Agent Card & A2A security audit: schema, JWS signature, TLS cert, DNS SPF/DMARC, host spoofing, and x402 drainer payee check',
   },
 };
 

@@ -367,6 +367,7 @@ const TOOL_TO_TIER: Record<string, PricingTier> = {
   decode_and_simulate_tx: 'decode',
   check_approval_and_drainer_risk: 'riskAudit',
   preflight_tx_guard: 'preflight',
+  audit_a2a_agent: 'a2aAudit',
 };
 
 /**
